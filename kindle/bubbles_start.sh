@@ -16,7 +16,7 @@ PAGES=3
 ROTATE=1        # 1 = picture turned for the Kindle's screen; set 0 if it shows sideways
 MINUTES=15      # how often to download fresh pages
 BACK_AFTER=5    # minutes on page 2, 3 or a task before going back to the overview
-TOUCH_MAP=rot   # how a tap's position turns into picture position: rot (default), swap, flip; see tap() below
+TOUCH_MAP=flip  # how a tap's position turns into picture position (flip = measured on Ian's Oasis 11 Dec); see tap()
 
 DIR=/mnt/us/bubbles
 LOG=/mnt/us/bubbles.log
@@ -25,7 +25,7 @@ mkdir -p "$DIR"
 # ---- stop an earlier copy (all its background parts) ----
 if [ -f "$DIR/pids" ]; then for p in $(cat "$DIR/pids"); do kill "$p" 2>/dev/null; done; rm -f "$DIR/pids"; fi
 if [ -f "$DIR/loop.pid" ]; then kill "$(cat "$DIR/loop.pid")" 2>/dev/null; rm -f "$DIR/loop.pid"; fi   # first version
-pkill -f "dd if=/dev/input/event" 2>/dev/null
+pkill -f "dd if=/dev/input/event" 2>/dev/null   # (first versions)
 
 echo 1 >"$DIR/cur"
 date +%s >"$DIR/touched"
@@ -72,6 +72,7 @@ else decode() { od -An -tu2 -v; }; fi
 # A finished tap at raw touch position ($1, $2)
 tap() {
   # The picture is drawn turned for the screen, so turn the tap the same way into picture pixels (1680 x 1264).
+  # flip: the touch panel is turned 180° from the screen, so landscape x = 1679 - raw y, landscape y = raw x
   case "$TOUCH_MAP" in
     swap) lx=$2;          ly=$1 ;;
     flip) lx=$((1679 - $2)); ly=$1 ;;
@@ -99,8 +100,10 @@ tap() {
 # A quick press turns the page; holding a page button for 2 seconds or more exits the display.
 watch_dev() {
   dev=$1; down=0; tx=-1; ty=-1; touching=0
+  # Keep the device open the whole time (opening it fresh for every event loses the events in between)
+  exec 3<"$dev"
   while true; do
-    set -- $(dd if="$dev" bs=16 count=1 2>/dev/null | decode)
+    set -- $(dd bs=16 count=1 <&3 2>/dev/null | decode)
     [ $# -ge 8 ] || { sleep 1; continue; }
     sec=$(( $1 + $2 * 65536 )); typ=$5; code=$6; val=$7; hi=$8
     # touch screen: remember the finger position, act when the finger lifts

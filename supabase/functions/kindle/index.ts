@@ -63,8 +63,8 @@ async function forecast(p: { name: string; lat: number; lon: number }) {
   try {
     const u = `https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}` +
       '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m' +
-      '&hourly=temperature_2m,precipitation_probability,weather_code' +
-      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset' +
+      '&hourly=temperature_2m,precipitation_probability,precipitation,weather_code' +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset' +
       '&timezone=Asia%2FTokyo&forecast_days=6';
     const data = await (await fetch(u, { signal: AbortSignal.timeout(15000) })).json();
     if (data && data.current) wxCache[p.name] = { at: Date.now(), data };

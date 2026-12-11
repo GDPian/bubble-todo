@@ -427,12 +427,16 @@ function weatherColumn(place, x0, y0, w, now) {
   out.push(text(x0 + 200, y0 + 220, Math.round(f.current.temperature_2m) + '°', 120, { bold: true }));
   out.push(text(x0 + 200, y0 + 268, `${words} · feels ${Math.round(f.current.apparent_temperature)}° · wind ${Math.round(f.current.wind_speed_10m)} km/h`, 26, { fill: '#444' }));
   const dly = f.daily;
-  out.push(text(x0, y0 + 320, `Today ${Math.round(dly.temperature_2m_max[0])}° / ${Math.round(dly.temperature_2m_min[0])}°  ·  rain ${dly.precipitation_probability_max[0] ?? 0}%  ·  sun ${hhmm(dly.sunrise[0])}–${hhmm(dly.sunset[0])}`, 28, { bold: true }));
-  // next 12 hours: temperature line + rain chance bars
-  const hrs = f.hourly.time.map((t, i) => ({ t, temp: f.hourly.temperature_2m[i], rain: f.hourly.precipitation_probability[i] ?? 0, code: f.hourly.weather_code[i] }));
+  const hrs = f.hourly.time.map((t, i) => ({ t, temp: f.hourly.temperature_2m[i], rain: f.hourly.precipitation_probability[i] ?? 0, mm: f.hourly.precipitation?.[i] ?? 0, code: f.hourly.weather_code[i] }));
   const nowKey = now.today + 'T' + now.hm.slice(0, 2);
   const start = Math.max(0, hrs.findIndex(h => h.t.slice(0, 13) >= nowKey));
   const next = hrs.slice(start, start + 12);
+  // Rain for the rest of today only (the daily figure covers all 24 hours, including hours already gone).
+  // Shown as the expected amount as well, because a high chance of a trace of rain is common.
+  const rest = hrs.filter(h => h.t.slice(0, 10) === now.today && h.t.slice(0, 13) >= nowKey);
+  const restChance = rest.length ? Math.max(...rest.map(h => h.rain)) : 0;
+  const restMm = Math.round(rest.reduce((s, h) => s + h.mm, 0) * 10) / 10;
+  out.push(text(x0, y0 + 320, `Rest of today: up to ${restChance}% rain${restMm > 0 ? ` (${restMm} mm)` : ', dry'}  ·  sun ${hhmm(dly.sunrise[0])}–${hhmm(dly.sunset[0])}`, 28, { bold: true }));
   const cy0 = y0 + 360, ch = 250, cw = w - 20;
   out.push(`<rect x="${x0}" y="${cy0}" width="${cw}" height="${ch}" rx="12" fill="#fff" stroke="#bbb" stroke-width="2"/>`);
   if (next.length > 1) {
@@ -441,6 +445,7 @@ function weatherColumn(place, x0, y0, w, now) {
     next.forEach((h, i) => {
       const bx = L + i * bw, bh = (B - T) * h.rain / 100;
       if (h.rain > 0) out.push(`<rect x="${bx + 6}" y="${B - bh}" width="${bw - 12}" height="${bh}" fill="#ccc"/>`);
+      if (h.rain >= 30) out.push(text(bx + bw / 2, B - 6, h.rain + '%', 18, { anchor: 'middle', fill: '#333' }));
       out.push(text(bx + bw / 2, B + 30, h.t.slice(11, 13), 22, { anchor: 'middle', fill: '#666' }));
     });
     const X = i => L + i * bw + bw / 2, Y = v => B - (v - lo) / (hi - lo) * (B - T);
@@ -456,7 +461,8 @@ function weatherColumn(place, x0, y0, w, now) {
     out.push(text(x0 + 90, dy + 36, wdOf(dly.time[i]) + ' ' + shortDate(dly.time[i]), 28, { bold: true }));
     out.push(text(x0 + 90, dy + 68, dw, 24, { fill: '#444' }));
     out.push(text(x0 + cw - 10, dy + 36, `${Math.round(dly.temperature_2m_max[i])}° / ${Math.round(dly.temperature_2m_min[i])}°`, 30, { anchor: 'end', bold: true }));
-    out.push(text(x0 + cw - 10, dy + 68, `rain ${dly.precipitation_probability_max[i] ?? 0}%`, 24, { anchor: 'end', fill: '#444' }));
+    const mm = dly.precipitation_sum?.[i];
+    out.push(text(x0 + cw - 10, dy + 68, `rain ${dly.precipitation_probability_max[i] ?? 0}%` + (mm != null ? ` · ${Math.round(mm * 10) / 10} mm` : ''), 24, { anchor: 'end', fill: '#444' }));
     dy += 90;
   }
   return out.join('\n');

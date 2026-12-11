@@ -236,10 +236,11 @@
   /* ---------- The bubble field ---------- */
   #field { position: relative; height: 62vh; min-height: 420px; max-height: 640px;
            overflow: hidden; border-radius: 12px; background:
-           linear-gradient(to bottom, rgba(239,68,68,.10), rgba(0,0,0,0) 35%, rgba(0,0,0,0) 100%); }
+           radial-gradient(ellipse at top right, rgba(239,68,68,.14), rgba(0,0,0,0) 55%); }
   .axis { position: absolute; left: 8px; font-size: .65rem; color: var(--muted);
           opacity: .6; pointer-events: none; text-transform: uppercase; letter-spacing: .08em; }
   .axis.top { top: 6px; } .axis.bottom { bottom: 6px; }
+  .axis.left { left: 8px; bottom: 22px; } .axis.right { left: auto; right: 8px; bottom: 6px; }
   .empty { position: absolute; inset: 0; display: none; align-items: center;
            justify-content: center; color: var(--muted); }
   .dragtip { position: absolute; top: 8px; right: 8px; background: rgba(15,23,42,.9); border: 1px solid var(--panel-border);
@@ -472,8 +473,9 @@
       <div class="msg err" id="appMsg"></div>
 
       <div id="field">
-        <span class="axis top">More important</span>
-        <span class="axis bottom">Less important</span>
+        <span class="axis top">↑ More important</span>
+        <span class="axis bottom">↓ Less important</span>
+        <span class="axis right">Do now →</span>
         <div class="empty" id="empty">Loading…</div>
         <div class="dragtip" id="dragTip" hidden></div>
       </div>
@@ -481,7 +483,7 @@
       <div class="legend">
         <span><span class="dot work"></span>Work</span>
         <span><span class="dot personal"></span>Personal</span>
-        <span>Higher = more important · Bigger = due sooner · Tap for details · Drag up/down to change importance (press and hold first on a phone)</span>
+        <span>Higher = more important · Further right = do sooner · Bigger = overdue or ignored · Tap for details · Drag to change importance and urgency (press and hold first on a phone)</span>
         <label class="meta" style="margin-left:auto;display:flex;align-items:center;gap:6px">Bubble size
           <select id="sizeSel" class="small-select" aria-label="Bubble size">
             <option value="0.6">Small</option>
@@ -2256,36 +2258,64 @@ function onSession(session) {
 
 /* ---------- 4. Size and position rules ---------- */
 
-// Bubble size grows as the due date gets closer: 30+ days away = smallest, due now or overdue = biggest.
-function bubbleSize(task) {
-  const MIN = 62, MAX = 140;
-  const phone = clamp(field.clientWidth / 600, 0.85, 1);   // narrow screens shrink a touch more
-  const days = clamp(daysLeft(task), 0, 30);
-  const closeness = 1 - days / 30;                          // 0 (far away) … 1 (due now)
-  const px = (MIN + (MAX - MIN) * closeness) * sizeScale * phone;
-  return Math.max(40, px);                                  // never so small the text is unreadable
+// How long a task has been left: days overdue, or for a task with no date, days beyond its first month.
+function neglectDays(task) {
+  if (task.due) return Math.max(0, -daysLeft(task));
+  const age = task.created_at ? (today() - new Date(task.created_at)) / 86400000 : 0;
+  return Math.max(0, Math.floor(age) - 30);
 }
 
-// A stable pseudo-random number 0–1 from the task id, so a bubble keeps roughly the same horizontal spot.
+// Bubble size: a modest base that is a bit larger the more urgent the task is,
+// plus growth from neglect (overdue / ignored), up to a much bigger maximum than before.
+function bubbleSize(task) {
+  const BASE = 70, URGENT_EXTRA = 30, NEGLECT_EXTRA = 110;   // biggest = 210px at Large
+  const phone = clamp(field.clientWidth / 600, 0.8, 1);
+  const neglect = clamp(neglectDays(task) / 14, 0, 1);       // full growth after two weeks
+  const px = (BASE + URGENT_EXTRA * urgencyOf(task) + NEGLECT_EXTRA * neglect) * sizeScale * phone;
+  const cap = Math.min(field.clientWidth, field.clientHeight) * 0.45;   // never fills the field
+  return clamp(px, 40, Math.max(60, cap));
+}
+
+/* Urgency (0 = sometime, left; 1 = do now, right).
+   From the due date: today or overdue = 1, 30+ days away = 0.05.
+   No due date: starts at 0.2 and drifts right slowly with age (up to 0.6 after about 3 months).
+   A sideways drag stores a nudge in task.urgency; the bubble sits at whichever is MORE urgent,
+   so the deadline still pulls it right as the date gets close. */
+function dateUrgency(task) {
+  if (!task.due) {
+    const age = task.created_at ? (today() - new Date(task.created_at)) / 86400000 : 0;
+    return clamp(0.2 + 0.4 * age / 90, 0.2, 0.6);
+  }
+  const days = clamp(daysLeft(task), 0, 30);
+  return 1 - 0.95 * days / 30;
+}
+function urgencyOf(task) {
+  const nudge = typeof task.urgency === 'number' ? task.urgency : 0;
+  return Math.max(dateUrgency(task), nudge);
+}
+// Days from today that match an urgency (inverse of dateUrgency for dated tasks)
+function daysForUrgency(u) { return clamp(Math.round((1 - u) / 0.95 * 30), 0, 30); }
+
+// Small pseudo-random number 0–1 from the task id, used to break ties so bubbles don't stack exactly.
 function hash01(id) {
   let h = 0;
   for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return (h % 10000) / 10000;
 }
 
-// Importance sets the vertical position; a simple "push apart" loop stops overlaps.
+// Importance sets the height, urgency sets left/right; a "push apart" loop stops overlaps,
+// while each bubble is pulled back towards its own spot (height more firmly than sideways).
 function computeLayout() {
   const W = field.clientWidth, H = field.clientHeight;
   const items = activeTasks().map(t => {
     const size = bubbleSize(t), r = size / 2;
-    const targetY = r + (1 - (t.importance - 1) / 9) * (H - 2 * r);   // importance 10 = top
-    // pos_x (0–1) is where you dragged it sideways; if you never did, spread them out by id
-    const pinned = typeof t.pos_x === 'number';
-    const x = r + (pinned ? t.pos_x : hash01(t.id)) * (W - 2 * r);
-    return { t, r, size, ty: targetY, x, y: targetY, pinned };
+    const ty = r + (1 - (t.importance - 1) / 9) * (H - 2 * r);   // importance 10 = top
+    const tx = r + urgencyOf(t) * (W - 2 * r);                    // do now = right
+    const jitter = (hash01(t.id) - 0.5) * 6;
+    return { t, r, size, tx, ty, x: tx + jitter, y: ty - jitter };
   });
 
-  for (let pass = 0; pass < 120; pass++) {
+  for (let pass = 0; pass < 160; pass++) {
     for (let i = 0; i < items.length; i++) {
       for (let j = i + 1; j < items.length; j++) {
         const a = items[i], b = items[j];
@@ -2293,17 +2323,16 @@ function computeLayout() {
         const dist = Math.hypot(dx, dy) || 0.01;
         const min = a.r + b.r + 4;
         if (dist < min) {
-          // bubbles you placed yourself resist being pushed; the others move out of the way
-          const wa = a.pinned ? 0.2 : 1, wb = b.pinned ? 0.2 : 1;
-          const gap = min - dist, fa = wa / (wa + wb), fb = wb / (wa + wb);
+          const gap = (min - dist) / 2;
           dx /= dist; dy /= dist;
-          a.x -= dx * gap * fa;       b.x += dx * gap * fb;
-          a.y -= dy * gap * 0.4 * fa; b.y += dy * gap * 0.4 * fb;
+          a.x -= dx * gap; b.x += dx * gap;
+          a.y -= dy * gap * 0.6; b.y += dy * gap * 0.6;
         }
       }
     }
     items.forEach(it => {
       it.y += (it.ty - it.y) * 0.08;
+      it.x += (it.tx - it.x) * 0.04;
       it.x = clamp(it.x, it.r, W - it.r);
       it.y = clamp(it.y, it.r, H - it.r);
     });
@@ -2339,7 +2368,7 @@ function render() {
     b.style.left = (x - r) + 'px';
     b.style.top  = (y - r) + 'px';
     b.style.fontSize = Math.max(10, size / 9) + 'px';
-    b.title = `${t.title} – importance ${t.importance}/10`;
+    b.title = `${t.title} – importance ${t.importance}/10, urgency ${Math.round(urgencyOf(t) * 10)}/10`;
     b.innerHTML = `<span class="t"></span><span class="d"></span>`;
     b.querySelector('.t').textContent = t.title;      // textContent = safe against odd characters
     b.querySelector('.d').textContent = dueLabel(t);
@@ -2401,7 +2430,7 @@ function renderTodo() {
   });
 }
 
-/* ---------- 6. Bubble interactions: tap = details, drag up/down = importance ---------- */
+/* ---------- 6. Bubble interactions: tap = details, drag up/down = importance, sideways = urgency ---------- */
 
 const dragTip = $('dragTip');
 
@@ -2409,6 +2438,14 @@ const dragTip = $('dragTip');
 function importanceFromTop(top, size) {
   const H = field.clientHeight;
   return clamp(Math.round(1 + 9 * (1 - top / Math.max(1, H - size))), 1, 10);
+}
+// What urgency (0–1) does a bubble's left edge correspond to?
+function urgencyFromLeft(left, size) {
+  return Math.round(clamp(left / Math.max(1, field.clientWidth - size), 0, 1) * 100) / 100;
+}
+function urgencyWords(u) {
+  const d = daysForUrgency(u);
+  return d === 0 ? 'do now' : d === 1 ? 'tomorrow' : `within ~${d} days`;
 }
 
 function attachInteractions(b, t) {
@@ -2448,7 +2485,7 @@ function attachInteractions(b, t) {
     const top = clamp(st.top + dy, 0, field.clientHeight - size);
     b.style.left = left + 'px';
     b.style.top = top + 'px';
-    dragTip.textContent = `Importance ${importanceFromTop(top, size)}`;
+    dragTip.textContent = `Importance ${importanceFromTop(top, size)} · ${urgencyWords(urgencyFromLeft(left, size))}`;
     dragTip.hidden = false;
   });
 
@@ -2458,12 +2495,20 @@ function attachInteractions(b, t) {
     const size = b.offsetWidth, top = parseFloat(b.style.top), left = parseFloat(b.style.left);
     reset();
     if (!wasDrag) { openDetail(t.id); return; }    // a tap opens the detail card
-    // Up/down sets importance; left/right is remembered as a 0–1 position across the field
+    // Up/down sets importance; sideways sets how urgent it feels
     const fields = {};
     const imp = importanceFromTop(top, size);
     if (imp !== t.importance) fields.importance = imp;
-    const posX = Math.round(clamp(left / Math.max(1, field.clientWidth - size), 0, 1) * 1000) / 1000;
-    if (typeof t.pos_x !== 'number' || Math.abs(t.pos_x - posX) > 0.01) fields.pos_x = posX;
+    const u = urgencyFromLeft(left, size);
+    if (Math.abs(u - urgencyOf(t)) > 0.05) {
+      // Ask whether the due date should move to match (yes = new date, no = keep the date and the nudge)
+      const days = daysForUrgency(u);
+      const d = today(); d.setDate(d.getDate() + days);
+      const label = days === 0 ? 'today' : days === 1 ? 'tomorrow' : d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+      const q = t.due ? `Update the due date too? (to ${label})` : `Give it a due date too? (${label})`;
+      if (confirm(q)) { fields.due = toISO(d); fields.urgency = null; }
+      else fields.urgency = u;
+    }
     if (Object.keys(fields).length) updateTask(t.id, fields);
     else render();                                  // nothing changed: just snap back into place
   });

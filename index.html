@@ -2279,8 +2279,8 @@ function bubbleSize(task) {
 /* Urgency (0 = sometime, left; 1 = do now, right).
    From the due date: today or overdue = 1, 30+ days away = 0.05.
    No due date: starts at 0.2 and drifts right slowly with age (up to 0.6 after about 3 months).
-   A sideways drag stores a nudge in task.urgency; the bubble sits at whichever is MORE urgent,
-   so the deadline still pulls it right as the date gets close. */
+   A sideways drag stores a nudge in task.urgency as an OFFSET (-1..1) from the date-based spot,
+   so the bubble stays where you dropped it, and still slides right as the deadline gets closer. */
 function dateUrgency(task) {
   if (!task.due) {
     const age = task.created_at ? (today() - new Date(task.created_at)) / 86400000 : 0;
@@ -2291,7 +2291,7 @@ function dateUrgency(task) {
 }
 function urgencyOf(task) {
   const nudge = typeof task.urgency === 'number' ? task.urgency : 0;
-  return Math.max(dateUrgency(task), nudge);
+  return clamp(dateUrgency(task) + nudge, 0, 1);
 }
 // Days from today that match an urgency (inverse of dateUrgency for dated tasks)
 function daysForUrgency(u) { return clamp(Math.round((1 - u) / 0.95 * 30), 0, 30); }
@@ -2507,7 +2507,7 @@ function attachInteractions(b, t) {
       const label = days === 0 ? 'today' : days === 1 ? 'tomorrow' : d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
       const q = t.due ? `Update the due date too? (to ${label})` : `Give it a due date too? (${label})`;
       if (confirm(q)) { fields.due = toISO(d); fields.urgency = null; }
-      else fields.urgency = u;
+      else fields.urgency = Math.round((u - dateUrgency(t)) * 100) / 100;   // remember the nudge as an offset
     }
     if (Object.keys(fields).length) updateTask(t.id, fields);
     else render();                                  // nothing changed: just snap back into place

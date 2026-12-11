@@ -17,14 +17,14 @@ PAGES=3
 ROTATE=1        # 1 = picture turned for the Kindle's screen; set 0 if it shows sideways
 MINUTES=15      # how often to download fresh pages
 BACK_AFTER=5    # minutes on page 2, 3 or a task before going back to the overview
-TOUCH_MAP=flip  # how a tap's position turns into picture position (flip = measured on Ian's Oasis 11 Dec); see tap()
+TOUCH_MAP=rot   # how a tap's position turns into picture position (rot confirmed on Ian's Oasis 11 Dec); see tap()
 
 DIR=/mnt/us/bubbles
 LOG=/mnt/us/bubbles.log
 mkdir -p "$DIR"
 # Write any error messages to the log, and note that the script was launched at all
 exec 2>>"$LOG"
-echo "$(date) launched (version 6.1)" >>"$LOG"
+echo "$(date) launched (version 6.2)" >>"$LOG"
 
 # ---- stop an earlier copy (all its background parts) ----
 if [ -f "$DIR/pids" ]; then for p in $(cat "$DIR/pids"); do kill "$p" 2>/dev/null; done; rm -f "$DIR/pids"; fi
@@ -76,7 +76,7 @@ else decode() { od -An -tu2 -v; }; fi
 # A finished tap at raw touch position ($1, $2)
 tap() {
   # The picture is drawn turned for the screen, so turn the tap the same way into picture pixels (1680 x 1264).
-  # flip: the touch panel is turned 180° from the screen, so landscape x = 1679 - raw y, landscape y = raw x
+  # rot: picture x = raw y, picture y = 1263 - raw x (the touch panel matches the screen, which shows the picture turned)
   case "$TOUCH_MAP" in
     swap) lx=$2;          ly=$1 ;;
     flip) lx=$((1679 - $2)); ly=$1 ;;

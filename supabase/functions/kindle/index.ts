@@ -4,6 +4,8 @@
 //     &rotate=1                                     → same picture turned 90° clockwise (1264 x 1680, the Kindle's own orientation)
 //     &format=svg                                   → the drawing as SVG (quick look in a browser)
 // Pages: 1 = overview, 2 = bubbles, 3 = weight and gym.
+//     &format=map                                   → text, one line per bubble on that page: "id x y r" (for taps)
+//     &task=<id>                                    → that task's detail page instead of a numbered page
 //
 // The password in the address and whose data to show live in the table kindle_config (sql/012).
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase automatically.
@@ -65,7 +67,7 @@ Deno.serve(async req => {
   const since = R.isoOf(R.parseIso(now.habitDay) - 8 * 86400000);
 
   const [tasksR, habitsR, logsR] = await Promise.all([
-    sb.from('tasks').select('id,title,due,importance,tag,created_at,urgency').eq('owner', owner).is('done_at', null),
+    sb.from('tasks').select('id,title,due,importance,tag,created_at,urgency,notes').eq('owner', owner).is('done_at', null).order('created_at').order('id'),   // fixed order, so the tap map matches the picture
     sb.from('habits').select('id,name,kind,target_per_week,daily_target,source_url,sort_order').eq('owner', owner).order('sort_order'),
     sb.from('habit_log').select('habit_id,done_on,count').eq('owner', owner).gte('done_on', since),
   ]);
@@ -85,7 +87,9 @@ Deno.serve(async req => {
     gs: R.gymStats(gym, now.today, gymHabit?.target_per_week ?? 3),
     events: cal?.events ?? [],
   };
-  const svg = R.renderPage(page, data);
+  if (url.searchParams.get('format') === 'map') return new Response(R.tapMap(page, data), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  const taskId = url.searchParams.get('task');
+  const svg = taskId ? R.taskPage(data.tasks.find(t => t.id === taskId), data) : R.renderPage(page, data);
   if (url.searchParams.get('format') === 'svg') return new Response(svg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'no-store' } });
 
   const fonts = await setup();

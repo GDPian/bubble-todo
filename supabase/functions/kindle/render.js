@@ -88,6 +88,9 @@ function wrapTitle(title, r, size) {
   return lines.map(l => fit(l, r * 1.7, size));
 }
 
+// Where each bubble was drawn on the current page (filled while drawing; used for the tap map)
+let HITS = null;
+
 // Draw the bubble field into a box at (x0, y0) of size fw x fh
 export function bubbleField(tasks, x0, y0, fw, fh, today, scale = 1) {
   const out = [];
@@ -101,6 +104,7 @@ export function bubbleField(tasks, x0, y0, fw, fh, today, scale = 1) {
   if (!tasks.length) out.push(text(x0 + fw / 2, y0 + fh / 2, 'All clear', 48, { anchor: 'middle', fill: '#666' }));
   layoutBubbles(tasks, fw, fh, today, scale).forEach(({ t, r, x, y }) => {
     const cx = x0 + x, cy = y0 + y, work = t.tag === 'work';
+    if (HITS) HITS.push({ id: t.id, x: Math.round(cx), y: Math.round(cy), r: Math.round(r + 8) });
     const overdue = t.due && daysLeft(t, today) < 0;
     const fill = work ? '#333' : '#fff', ink = work ? '#fff' : '#000';
     if (overdue) out.push(`<circle cx="${cx}" cy="${cy}" r="${r + 7}" fill="none" stroke="#000" stroke-width="3"/>`);
@@ -281,7 +285,7 @@ function frame(now, title, page, pages, body) {
 <rect width="${W}" height="${H}" fill="#fff"/>
 ${text(32, 64, now.weekday + ' ' + shortDate(now.today), 48, { bold: true })}
 ${text(W / 2, 62, title, 34, { anchor: 'middle', fill: '#444' })}
-${text(W - 32, 62, `updated ${now.hm} · ${page}/${pages} · hold button = exit`, 24, { anchor: 'end', fill: '#666' })}
+${text(W - 32, 62, `updated ${now.hm} · ` + (page === '–' ? '' : `${page}/${pages} · `) + 'hold button = exit', 24, { anchor: 'end', fill: '#666' })}
 <line x1="24" y1="${HEAD - 8}" x2="${W - 24}" y2="${HEAD - 8}" stroke="#000" stroke-width="3"/>
 ${body}
 </svg>`;
@@ -366,6 +370,65 @@ export function gymPage(d) {
 export const pageCount = PAGES;
 export function renderPage(n, d) {
   return n === 2 ? bubblesPage(d) : n === 3 ? gymPage(d) : overviewPage(d);
+}
+
+// Tap map for a page: one line per bubble, "id x y r" in landscape pixels (what the Kindle script reads)
+export function tapMap(n, d) {
+  HITS = [];
+  renderPage(n, d);
+  const lines = HITS.map(h => `${h.id} ${h.x} ${h.y} ${h.r}`);
+  HITS = null;
+  return lines.join('\n') + '\n';
+}
+
+// Wrap long text into lines of at most `chars` characters (keeps the user's own line breaks)
+function wrapText(s, chars) {
+  const out = [];
+  String(s || '').split(/\r?\n/).forEach(par => {
+    let cur = '';
+    par.split(/\s+/).filter(Boolean).forEach(w => {
+      while (w.length > chars) { if (cur) { out.push(cur); cur = ''; } out.push(w.slice(0, chars)); w = w.slice(chars); }
+      if (!cur) cur = w; else if ((cur + ' ' + w).length <= chars) cur += ' ' + w; else { out.push(cur); cur = w; }
+    });
+    out.push(cur);
+  });
+  return out;
+}
+
+// One task's details, like the task card in the app
+export function taskPage(t, d) {
+  const { now } = d;
+  const out = [];
+  if (!t) return frame(now, 'Task', '–', PAGES, text(W / 2, H / 2, 'That task is gone (done or deleted).', 40, { anchor: 'middle' }));
+  const today = now.today, work = t.tag === 'work';
+  const x0 = 60, y0 = HEAD + 40;
+  // tag pill + title
+  out.push(`<rect x="${x0}" y="${y0}" width="180" height="48" rx="24" fill="${work ? '#222' : '#fff'}" stroke="#000" stroke-width="3"/>`);
+  out.push(text(x0 + 90, y0 + 33, work ? 'Work' : 'Personal', 26, { anchor: 'middle', bold: true, fill: work ? '#fff' : '#000' }));
+  const titleLines = wrapText(t.title, 34).slice(0, 3);
+  titleLines.forEach((l, i) => out.push(text(x0, y0 + 130 + i * 70, l, 60, { bold: true })));
+  let y = y0 + 130 + titleLines.length * 70 + 20;
+  // facts
+  const n = t.due ? daysLeft(t, today) : null;
+  const due = !t.due ? 'No deadline (someday)' : shortDate(t.due) + ' ' + t.due.slice(0, 4) + '  ·  ' +
+    (n < 0 ? `${-n} days overdue` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
+  const facts = [
+    ['Due', due],
+    ['Importance', `${t.importance} / 10`],
+    ['Urgency', `${Math.round(urgencyOf(t, today) * 10)} / 10` + (typeof t.urgency === 'number' && t.urgency !== 0 ? ` (nudged ${t.urgency > 0 ? 'sooner' : 'later'})` : '')],
+    ['Added', t.created_at ? shortDate(isoOf(Date.parse(t.created_at) + 9 * 3600000)) : '–'],
+  ];
+  facts.forEach(([k, v]) => { out.push(text(x0, y, k, 30, { fill: '#666' })); out.push(text(x0 + 240, y, v, 32, { bold: k === 'Due' })); y += 54; });
+  // notes
+  y += 20;
+  out.push(`<line x1="${x0}" y1="${y - 30}" x2="${W - x0}" y2="${y - 30}" stroke="#ccc" stroke-width="2"/>`);
+  out.push(text(x0, y + 10, 'NOTES', 24, { fill: '#666', bold: true }));
+  const notes = wrapText(t.notes, 92);
+  const maxLines = Math.floor((H - 80 - (y + 50)) / 44);
+  if (!String(t.notes || '').trim()) out.push(text(x0, y + 60, 'No notes', 30, { fill: '#888' }));
+  else notes.slice(0, maxLines).forEach((l, i) => out.push(text(x0, y + 60 + i * 44, i === maxLines - 1 && notes.length > maxLines ? fit(l + ' …', 1500, 30) : l, 30)));
+  out.push(text(W / 2, H - 30, 'Tap anywhere or press a page button to go back', 26, { anchor: 'middle', fill: '#444' }));
+  return frame(now, 'Task', '–', PAGES, out.join('\n'));
 }
 
 // ---------- grey-scale PNG ----------

@@ -22,6 +22,9 @@ TOUCH_MAP=flip  # how a tap's position turns into picture position (flip = measu
 DIR=/mnt/us/bubbles
 LOG=/mnt/us/bubbles.log
 mkdir -p "$DIR"
+# Write any error messages to the log, and note that the script was launched at all
+exec 2>>"$LOG"
+echo "$(date) launched (version 6.1)" >>"$LOG"
 
 # ---- stop an earlier copy (all its background parts) ----
 if [ -f "$DIR/pids" ]; then for p in $(cat "$DIR/pids"); do kill "$p" 2>/dev/null; done; rm -f "$DIR/pids"; fi

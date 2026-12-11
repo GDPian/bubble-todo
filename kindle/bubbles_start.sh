@@ -6,7 +6,8 @@
 # Shows the Bubbles pages full screen. Page-turn buttons flip between them
 # (1 overview, 2 bubbles, 3 weight and gym); after a few minutes it goes back to the overview.
 # Hold a page button for 2 seconds to exit.
-# Tap a bubble (overview or bubbles page) to see that task's details; tap again or press a button to go back.
+# Tap a bubble (overview or bubbles page) to open that task: Complete, Delete, importance, due date, work/personal.
+# Tap a habit on the overview to tick it (tap again to untick). Tap the left side or press a button to go back.
 # All three pages are downloaded every 15 minutes, so flipping is instant.
 # Tap "Bubbles display – stop" in the library (or restart the Kindle) to go back to normal.
 # Log: /mnt/us/bubbles.log  (open the Kindle drive on the laptop to read it)
@@ -81,18 +82,70 @@ tap() {
   cur=$(cat "$DIR/cur")
   echo "$(date) tap raw $1,$2 -> picture $lx,$ly on page $cur" >>"$LOG"
   date +%s >"$DIR/touched"
-  if [ "$cur" = d ]; then cat "$DIR/prev" >"$DIR/cur"; show; return; fi     # on a task: any tap goes back
+  if [ "$cur" = d ]; then task_tap; return; fi
   [ -f "$DIR/m$cur.txt" ] || return
-  # the bubble under the finger (if bubbles overlap, the one whose centre is nearest)
-  id=$(awk -v x="$lx" -v y="$ly" '{ dx=x-$2; dy=y-$3; d=dx*dx+dy*dy; if (d <= $4*$4 && (best=="" || d<bd)) { best=$1; bd=d } } END { print best }' "$DIR/m$cur.txt")
+  id=$(hit "$DIR/m$cur.txt")
   [ -n "$id" ] || return
-  echo "$(date) opening task $id" >>"$LOG"
-  eips 1 1 " Opening... " >/dev/null 2>&1
-  if get "$URL&task=$id&rotate=$ROTATE" "$DIR/t2.png"; then
-    mv "$DIR/t2.png" "$DIR/pd.png"; echo "$cur" >"$DIR/prev"; echo d >"$DIR/cur"; show
+  case "$id" in
+    habit:*)                                   # tick (or untick) a habit, then redraw the overview
+      echo "$(date) tick ${id#habit:}" >>"$LOG"
+      say "Saving..."
+      act "action=tick&habit=${id#habit:}" && refresh_main
+      show ;;
+    *) open_task "$id" "$cur" ;;
+  esac
+}
+
+# What is under the finger in map file $1. Lines: "c id x y r" (circle) or "r id x1 y1 x2 y2" (box).
+# Boxes win; for overlapping bubbles the one whose centre is nearest wins.
+hit() {
+  awk -v x="$lx" -v y="$ly" '
+    $1 == "r" && x >= $3 && x <= $5 && y >= $4 && y <= $6 { box = $2 }
+    $1 == "c" { dx = x - $3; dy = y - $4; d = dx * dx + dy * dy; if (d <= $5 * $5 && (best == "" || d < bd)) { best = $2; bd = d } }
+    END { print (box != "" ? box : best) }' "$1"
+}
+
+say() { eips 1 1 " $1 " >/dev/null 2>&1; }
+
+# Send a change to the server (answer must be "ok", "ticked" or "unticked")
+act() {
+  r=$(curl -s -m 30 "$URL&$1" 2>/dev/null || curl -s -k -m 30 "$URL&$1" 2>/dev/null || wget -q -T 30 -O - "$URL&$1" 2>/dev/null)
+  echo "$(date) $1 -> $r" >>"$LOG"
+  case "$r" in ok|ticked|unticked) return 0 ;; *) say "Could not save: $r"; sleep 2; return 1 ;; esac
+}
+
+# Re-download the overview and bubbles pages and their tap maps (after a change)
+refresh_main() {
+  for n in 1 2; do
+    get "$URL&page=$n&rotate=$ROTATE" "$DIR/t.png" && mv "$DIR/t.png" "$DIR/p$n.png"
+    get "$URL&page=$n&format=map" "$DIR/t.txt" && mv "$DIR/t.txt" "$DIR/m$n.txt"
+  done
+}
+
+# Show task $1's page (and download its button map); $2 = page to return to; $3 = extra (e.g. ask=delete)
+open_task() {
+  say "Opening..."
+  extra=${3:+&$3}
+  if get "$URL&task=$1$extra&rotate=$ROTATE" "$DIR/t2.png" && get "$URL&task=$1$extra&format=map" "$DIR/t2.txt"; then
+    mv "$DIR/t2.png" "$DIR/pd.png"; mv "$DIR/t2.txt" "$DIR/md.txt"
+    echo "$1" >"$DIR/task"; [ -n "$2" ] && echo "$2" >"$DIR/prev"; echo d >"$DIR/cur"; show
   else
-    eips 1 1 " No connection " >/dev/null 2>&1
+    say "No connection"
   fi
+}
+
+# A tap on a task page: a button, or the left side to go back
+task_tap() {
+  b=$(hit "$DIR/md.txt"); tid=$(cat "$DIR/task")
+  case "$b" in
+    act:complete|act:delyes)
+      say "Saving..."
+      if act "action=$([ "$b" = act:complete ] && echo complete || echo del)&task=$tid"; then refresh_main; fi
+      cat "$DIR/prev" >"$DIR/cur"; show ;;
+    act:del)  open_task "$tid" "" "ask=delete" ;;                 # first tap on Delete: ask to confirm
+    act:*)    say "Saving..."; act "action=${b#act:}&task=$tid" && refresh_main; open_task "$tid" "" ;;
+    *)        if [ "$lx" -lt 1090 ]; then cat "$DIR/prev" >"$DIR/cur"; show; fi ;;   # left side: back
+  esac
 }
 
 # Watch one input device. Each event is 16 bytes: time (8), type (2), code (2), value (4).

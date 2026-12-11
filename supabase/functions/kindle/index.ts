@@ -5,7 +5,9 @@
 //     &format=svg                                   → the drawing as SVG (quick look in a browser)
 // Pages: 1 = overview, 2 = bubbles, 3 = weight and gym.
 //     &format=map                                   → text, one line per bubble on that page: "id x y r" (for taps)
-//     &task=<id>                                    → that task's detail page instead of a numbered page
+//     &task=<id>                                    → that task's detail page instead of a numbered page (&ask=delete: confirm step)
+//     &action=…                                     → a change, answers "ok": complete, del, imp-, imp+, due0, due1, due7, dueN, tag
+//                                                     (with &task=<id>), or tick (with &habit=<id>: ticks today, or unticks if already done)
 //
 // The password in the address and whose data to show live in the table kindle_config (sql/012).
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase automatically.
@@ -72,6 +74,34 @@ Deno.serve(async req => {
     sb.from('habit_log').select('habit_id,done_on,count').eq('owner', owner).gte('done_on', since),
   ]);
   const habitRows = habitsR.data ?? [];
+
+  // ---- changes from the Kindle ----
+  const action = url.searchParams.get('action');
+  if (action) {
+    const ok = (msg = 'ok') => new Response(msg, { headers: { 'content-type': 'text/plain', 'cache-control': 'no-store' } });
+    const tid = url.searchParams.get('task'), hid = url.searchParams.get('habit');
+    if (action === 'tick' && hid) {
+      const h = habitRows.find(x => x.id === hid);
+      if (!h || h.source_url) return ok('not tickable');
+      const day = now.habitDay;
+      const has = (logsR.data ?? []).some(l => l.habit_id === hid && l.done_on === day);
+      if (has) await sb.from('habit_log').delete().eq('owner', owner).eq('habit_id', hid).eq('done_on', day);
+      else await sb.from('habit_log').insert({ owner, habit_id: hid, done_on: day, count: h.daily_target || 1 });
+      return ok(has ? 'unticked' : 'ticked');
+    }
+    const t = (tasksR.data ?? []).find(x => x.id === tid);
+    if (!t) return ok('no task');
+    const plus = n => R.isoOf(R.parseIso(now.today) + n * 86400000);
+    let r;
+    if (action === 'complete') r = await sb.from('tasks').update({ done_at: new Date().toISOString() }).eq('id', tid).eq('owner', owner);
+    else if (action === 'del') r = await sb.from('tasks').delete().eq('id', tid).eq('owner', owner);
+    else if (action === 'imp-' || action === 'imp+') r = await sb.from('tasks').update({ importance: Math.max(1, Math.min(10, t.importance + (action === 'imp+' ? 1 : -1))) }).eq('id', tid).eq('owner', owner);
+    else if (action === 'due0' || action === 'due1' || action === 'due7') r = await sb.from('tasks').update({ due: plus(action === 'due0' ? 0 : action === 'due1' ? 1 : 7), urgency: null }).eq('id', tid).eq('owner', owner);
+    else if (action === 'dueN') r = await sb.from('tasks').update({ due: null, urgency: null }).eq('id', tid).eq('owner', owner);
+    else if (action === 'tag') r = await sb.from('tasks').update({ tag: t.tag === 'work' ? 'personal' : 'work' }).eq('id', tid).eq('owner', owner);
+    else return ok('unknown action');
+    return ok(r?.error ? 'error: ' + r.error.message : 'ok');
+  }
   const base = habitRows.map(h => h.source_url).find(u => u && /what=/.test(u));
   const [weight, gym, steps, cal] = base
     ? await Promise.all([sheet(base, 'weight'), sheet(base, 'gym'), sheet(base, 'steps'), sheet(base, 'calendar', '&days=1')])
@@ -87,9 +117,13 @@ Deno.serve(async req => {
     gs: R.gymStats(gym, now.today, gymHabit?.target_per_week ?? 3),
     events: cal?.events ?? [],
   };
-  if (url.searchParams.get('format') === 'map') return new Response(R.tapMap(page, data), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
-  const taskId = url.searchParams.get('task');
-  const svg = taskId ? R.taskPage(data.tasks.find(t => t.id === taskId), data) : R.renderPage(page, data);
+  const taskId = url.searchParams.get('task'), ask = url.searchParams.get('ask');
+  const task = taskId ? data.tasks.find(t => t.id === taskId) : null;
+  if (url.searchParams.get('format') === 'map') {
+    const map = taskId ? R.taskMap(task, data, ask) : R.tapMap(page, data);
+    return new Response(map, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  }
+  const svg = taskId ? R.taskPage(task, data, ask) : R.renderPage(page, data);
   if (url.searchParams.get('format') === 'svg') return new Response(svg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'no-store' } });
 
   const fonts = await setup();

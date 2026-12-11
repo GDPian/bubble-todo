@@ -104,7 +104,7 @@ export function bubbleField(tasks, x0, y0, fw, fh, today, scale = 1) {
   if (!tasks.length) out.push(text(x0 + fw / 2, y0 + fh / 2, 'All clear', 48, { anchor: 'middle', fill: '#666' }));
   layoutBubbles(tasks, fw, fh, today, scale).forEach(({ t, r, x, y }) => {
     const cx = x0 + x, cy = y0 + y, work = t.tag === 'work';
-    if (HITS) HITS.push({ id: t.id, x: Math.round(cx), y: Math.round(cy), r: Math.round(r + 8) });
+    if (HITS) HITS.push({ k: 'c', id: t.id, x: Math.round(cx), y: Math.round(cy), r: Math.round(r + 8) });
     const overdue = t.due && daysLeft(t, today) < 0;
     const fill = work ? '#333' : '#fff', ink = work ? '#fff' : '#000';
     if (overdue) out.push(`<circle cx="${cx}" cy="${cy}" r="${r + 7}" fill="none" stroke="#000" stroke-width="3"/>`);
@@ -246,7 +246,7 @@ export function habitStatus(habits, logs, sheet, now) {
       done = c >= (h.daily_target || 1);
       if ((h.daily_target || 1) > 1) label = `${c}/${h.daily_target}`;
     }
-    return { name: h.name, done, label };
+    return { id: h.id, name: h.name, done, label, tickable: !src };
   });
 }
 
@@ -255,7 +255,8 @@ function habitsBox(hs, x0, y0, w, h, cols = 2) {
   const rows = Math.ceil(hs.length / cols), rh = Math.min(64, h / Math.max(1, rows)), cw = w / cols;
   hs.forEach((s, i) => {
     const x = x0 + (i % cols) * cw, y = y0 + Math.floor(i / cols) * rh;
-    out.push(`<rect x="${x + 4}" y="${y + 4}" width="${cw - 8}" height="${rh - 8}" rx="${(rh - 8) / 2}" fill="${s.done ? '#222' : '#fff'}" stroke="#000" stroke-width="2"/>`);
+    out.push(`<rect x="${x + 4}" y="${y + 4}" width="${cw - 8}" height="${rh - 8}" rx="${(rh - 8) / 2}" fill="${s.done ? '#222' : '#fff'}" stroke="#000" stroke-width="${s.tickable ? 2 : 1}"${s.tickable ? '' : ' stroke-dasharray="4 4"'}/>`);
+    if (HITS && s.tickable) HITS.push({ k: 'r', id: 'habit:' + s.id, x1: Math.round(x + 4), y1: Math.round(y + 4), x2: Math.round(x + cw - 4), y2: Math.round(y + rh - 4) });
     out.push(text(x + 22, y + rh / 2 + 9, (s.done ? '✓ ' : '') + fit(s.name, cw - (s.label ? 110 : 60), 25), 26, { fill: s.done ? '#fff' : '#000', bold: !s.done }));
     if (s.label) out.push(text(x + cw - 22, y + rh / 2 + 9, s.label, 24, { fill: s.done ? '#fff' : '#000', anchor: 'end' }));
   });
@@ -323,7 +324,7 @@ export function overviewPage(d) {
     text(rx, fy + 272, 'TODAY', 22, { fill: '#666', bold: true }),
     calendarBox(events, now.today, rx, fy + 282, rw, habitsTop - fy - 340),
     sep(habitsTop - 30),
-    text(rx, habitsTop + 12, `HABITS · ${habits.filter(h => h.done).length} of ${habits.length} done`, 22, { fill: '#666', bold: true }),
+    text(rx, habitsTop + 12, `HABITS · ${habits.filter(h => h.done).length} of ${habits.length} done · tap to tick`, 22, { fill: '#666', bold: true }),
     habitsBox(habits, rx, habitsTop + 26, rw, fy + fh - habitsTop - 26, 2),
   ].join('\n');
   return frame(now, 'Overview', 1, PAGES, body);
@@ -376,9 +377,23 @@ export function renderPage(n, d) {
 export function tapMap(n, d) {
   HITS = [];
   renderPage(n, d);
-  const lines = HITS.map(h => `${h.id} ${h.x} ${h.y} ${h.r}`);
+  return hitsText();
+}
+function hitsText() {
+  const lines = HITS.map(h => h.k === 'r' ? `r ${h.id} ${h.x1} ${h.y1} ${h.x2} ${h.y2}` : `c ${h.id} ${h.x} ${h.y} ${h.r}`);
   HITS = null;
   return lines.join('\n') + '\n';
+}
+// Tap map for a task page (its buttons)
+export function taskMap(t, d, ask) { HITS = []; taskPage(t, d, ask); return hitsText(); }
+
+// A tappable button on the task page
+function button(id, x, y, w, h, label, o = {}) {
+  const out = [];
+  out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" fill="${o.dark ? '#222' : o.on ? '#bbb' : '#fff'}" stroke="#000" stroke-width="${o.bold ? 5 : 3}"/>`);
+  out.push(text(x + w / 2, y + h / 2 + (o.size || 30) * 0.36, label, o.size || 30, { anchor: 'middle', bold: true, fill: o.dark ? '#fff' : '#000' }));
+  if (HITS) HITS.push({ k: 'r', id: 'act:' + id, x1: x, y1: y, x2: x + w, y2: y + h });
+  return out.join('\n');
 }
 
 // Wrap long text into lines of at most `chars` characters (keeps the user's own line breaks)
@@ -396,7 +411,7 @@ function wrapText(s, chars) {
 }
 
 // One task's details, like the task card in the app
-export function taskPage(t, d) {
+export function taskPage(t, d, ask) {
   const { now } = d;
   const out = [];
   if (!t) return frame(now, 'Task', '–', PAGES, text(W / 2, H / 2, 'That task is gone (done or deleted).', 40, { anchor: 'middle' }));
@@ -405,7 +420,7 @@ export function taskPage(t, d) {
   // tag pill + title
   out.push(`<rect x="${x0}" y="${y0}" width="180" height="48" rx="24" fill="${work ? '#222' : '#fff'}" stroke="#000" stroke-width="3"/>`);
   out.push(text(x0 + 90, y0 + 33, work ? 'Work' : 'Personal', 26, { anchor: 'middle', bold: true, fill: work ? '#fff' : '#000' }));
-  const titleLines = wrapText(t.title, 34).slice(0, 3);
+  const titleLines = wrapText(t.title, 26).slice(0, 3);
   titleLines.forEach((l, i) => out.push(text(x0, y0 + 130 + i * 70, l, 60, { bold: true })));
   let y = y0 + 130 + titleLines.length * 70 + 20;
   // facts
@@ -421,13 +436,33 @@ export function taskPage(t, d) {
   facts.forEach(([k, v]) => { out.push(text(x0, y, k, 30, { fill: '#666' })); out.push(text(x0 + 240, y, v, 32, { bold: k === 'Due' })); y += 54; });
   // notes
   y += 20;
-  out.push(`<line x1="${x0}" y1="${y - 30}" x2="${W - x0}" y2="${y - 30}" stroke="#ccc" stroke-width="2"/>`);
+  out.push(`<line x1="${x0}" y1="${y - 30}" x2="1060" y2="${y - 30}" stroke="#ccc" stroke-width="2"/>`);
   out.push(text(x0, y + 10, 'NOTES', 24, { fill: '#666', bold: true }));
-  const notes = wrapText(t.notes, 92);
+  const notes = wrapText(t.notes, 58);
   const maxLines = Math.floor((H - 80 - (y + 50)) / 44);
   if (!String(t.notes || '').trim()) out.push(text(x0, y + 60, 'No notes', 30, { fill: '#888' }));
   else notes.slice(0, maxLines).forEach((l, i) => out.push(text(x0, y + 60 + i * 44, i === maxLines - 1 && notes.length > maxLines ? fit(l + ' …', 1500, 30) : l, 30)));
-  out.push(text(W / 2, H - 30, 'Tap anywhere or press a page button to go back', 26, { anchor: 'middle', fill: '#444' }));
+  // ---- buttons (right column); every change saves straight away ----
+  const bx = 1120, bw = 500, g = 18;
+  let by = y0;
+  out.push(`<line x1="${bx - 30}" y1="${y0}" x2="${bx - 30}" y2="${H - 90}" stroke="#ccc" stroke-width="2"/>`);
+  out.push(button('complete', bx, by, bw, 100, '✓  Complete', { dark: true, size: 40 })); by += 100 + 34;
+  out.push(text(bx, by, 'IMPORTANCE', 22, { fill: '#666', bold: true })); by += 14;
+  out.push(button('imp-', bx, by, 150, 84, '−', { size: 48 }));
+  out.push(text(bx + bw / 2, by + 60, String(t.importance), 52, { anchor: 'middle', bold: true }));
+  out.push(button('imp+', bx + bw - 150, by, 150, 84, '+', { size: 48 })); by += 84 + 34;
+  out.push(text(bx, by, 'DUE', 22, { fill: '#666', bold: true })); by += 14;
+  const hw = (bw - g) / 2;
+  out.push(button('due0', bx, by, hw, 76, 'Today', { on: t.due === today }));
+  out.push(button('due1', bx + hw + g, by, hw, 76, 'Tomorrow', { on: n === 1 })); by += 76 + g;
+  out.push(button('due7', bx, by, hw, 76, '+1 week'));
+  out.push(button('dueN', bx + hw + g, by, hw, 76, 'Someday', { on: !t.due })); by += 76 + 34;
+  out.push(text(bx, by, 'TYPE', 22, { fill: '#666', bold: true })); by += 14;
+  out.push(button('tag', bx, by, bw, 76, work ? 'Work  →  make Personal' : 'Personal  →  make Work', { size: 28 })); by += 76 + 40;
+  out.push(ask === 'delete'
+    ? button('delyes', bx, by, bw, 84, 'Tap again to delete', { bold: true, size: 32 })
+    : button('del', bx, by, bw, 84, 'Delete', { size: 32 }));
+  out.push(text(W / 2, H - 30, 'Changes save straight away · tap the left side or press a page button to go back', 26, { anchor: 'middle', fill: '#444' }));
   return frame(now, 'Task', '–', PAGES, out.join('\n'));
 }
 

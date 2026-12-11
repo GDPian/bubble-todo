@@ -5,6 +5,7 @@
 #
 # Shows the Bubbles pages full screen. Page-turn buttons flip between them
 # (1 overview, 2 bubbles, 3 weight and gym); after a few minutes it goes back to the overview.
+# Hold a page button for 2 seconds to exit.
 # All three pages are downloaded every 15 minutes, so flipping is instant.
 # Tap "Bubbles display – stop" in the library (or restart the Kindle) to go back to normal.
 # Log: /mnt/us/bubbles.log  (open the Kindle drive on the laptop to read it)
@@ -65,15 +66,24 @@ if command -v hexdump >/dev/null 2>&1; then decode() { hexdump -v -e '8/2 "%u " 
 else decode() { od -An -tu2 -v; }; fi
 
 # Watch one input device. Each event is 16 bytes: time (8), type (2), code (2), value (4).
-# A key press is type 1, value 1. Touch (330) and power (116) are ignored.
+# A key is type 1: value 1 = pressed, 0 = released. Touch (330) and power (116) are ignored.
+# A quick press turns the page; holding a page button for 2 seconds or more exits the display.
 watch_dev() {
-  dev=$1
+  dev=$1; down=0
   while true; do
     set -- $(dd if="$dev" bs=16 count=1 2>/dev/null | decode)
     [ $# -ge 8 ] || { sleep 1; continue; }
-    typ=$5; code=$6; val=$7
-    [ "$typ" = 1 ] && [ "$val" = 1 ] || continue
+    sec=$(( $1 + $2 * 65536 )); typ=$5; code=$6; val=$7
+    [ "$typ" = 1 ] || continue
     case "$code" in 330|116|325) continue ;; esac
+    if [ "$val" = 1 ]; then down=$sec; continue; fi          # pressed: wait for the release
+    [ "$val" = 0 ] || continue                               # ignore auto-repeat
+    if [ "$down" -gt 0 ] && [ $((sec - down)) -ge 2 ]; then
+      echo "$(date) button $code held: exiting" >>"$LOG"
+      sh /mnt/us/documents/bubbles_stop.sh
+      exit 0
+    fi
+    down=0
     echo "$(date) button $code on $dev" >>"$LOG"
     cur=$(cat "$DIR/cur")
     case "$code" in

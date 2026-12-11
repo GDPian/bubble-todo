@@ -145,7 +145,32 @@ export function gymStats(gym, today, target = 3) {
   const sessionsYear = dates.filter(d => d.startsWith(year)).length;
   const avgYear = yearWeeks.length ? Math.round(yearWeeks.reduce((s, w) => s + w.n, 0) / yearWeeks.length * 10) / 10 : null;
   const full4 = weeks.slice(-5, -1), avg4 = Math.round(full4.reduce((s, w) => s + w.n, 0) / 4 * 10) / 10;
-  return { weeks, thisWeek: perWeek[thisMon] || 0, avgYear, avg4, sessionsYear, target, types: gym?.types || {} };
+  const types = gym?.types || {};
+  const recent = dates.slice(-6).reverse().map(d => ({ d, kind: types[d] || 'other' }));   // newest first
+  // Suggest whichever of push / pull / legs was done longest ago
+  const lastOf = k => { const d = [...dates].reverse().find(x => types[x] === k); return d || '0000'; };
+  const next = ['push', 'pull', 'legs'].sort((a, b) => lastOf(a) < lastOf(b) ? -1 : 1)[0];
+  return { weeks, thisWeek: perWeek[thisMon] || 0, avgYear, avg4, sessionsYear, target, types, recent, next };
+}
+
+const KIND = { push: 'Push', pull: 'Pull', legs: 'Legs', mixed: 'Mixed', other: 'Other' };
+const wdOf = iso => WD[new Date(parseIso(iso)).getUTCDay()];
+// Last few sessions with their push / pull / legs label, newest first
+function pplList(gs, x0, y0, w, rowH = 52, size = 28) {
+  const out = [];
+  if (!gs.recent.length) { out.push(text(x0, y0 + size, 'No sessions yet', size, { fill: '#666' })); return out.join('\n'); }
+  gs.recent.forEach((r, i) => {
+    const y = y0 + i * rowH;
+    const mid = y + 2 + (rowH - 10) / 2 + (size - 2) * 0.36;      // text baseline centred in the pill
+    out.push(text(x0, mid, wdOf(r.d) + ' ' + shortDate(r.d), size - 2, { fill: '#444' }));
+    const k = KIND[r.kind] || r.kind;
+    const bx = x0 + w - 150;
+    out.push(`<rect x="${bx}" y="${y + 2}" width="150" height="${rowH - 10}" rx="${(rowH - 10) / 2}" fill="${r.kind === 'push' ? '#222' : r.kind === 'pull' ? '#888' : '#fff'}" stroke="#000" stroke-width="2"/>`);
+    out.push(text(bx + 75, mid, k, size - 2, { anchor: 'middle', bold: true, fill: r.kind === 'push' || r.kind === 'pull' ? '#fff' : '#000' }));
+  });
+  const counts = ['push', 'pull', 'legs'].map(k => KIND[k] + ' ' + gs.recent.filter(r => r.kind === k).length).join(' · ');
+  out.push(text(x0, y0 + gs.recent.length * rowH + size, counts, size - 4, { fill: '#444' }));
+  return out.join('\n');
 }
 
 const signed = v => v == null ? '–' : (v > 0 ? '+' : '') + v.toFixed(1);
@@ -256,29 +281,28 @@ function frame(now, title, page, pages, body) {
 <rect width="${W}" height="${H}" fill="#fff"/>
 ${text(32, 64, now.weekday + ' ' + shortDate(now.today), 48, { bold: true })}
 ${text(W / 2, 62, title, 34, { anchor: 'middle', fill: '#444' })}
-${text(W - 32, 62, `updated ${now.hm} · page ${page}/${pages}`, 26, { anchor: 'end', fill: '#666' })}
+${text(W - 32, 62, `updated ${now.hm} · ${page}/${pages} · hold button = exit`, 24, { anchor: 'end', fill: '#666' })}
 <line x1="24" y1="${HEAD - 8}" x2="${W - 24}" y2="${HEAD - 8}" stroke="#000" stroke-width="3"/>
 ${body}
 </svg>`;
 }
 const PAGES = 3;
 
-function gymTile(ws, gs, x0, y0, w) {
+function gymTile(gs, x0, y0, w) {
   const out = [];
-  out.push(text(x0, y0 + 30, 'WEIGHT (TREND)', 22, { fill: '#666', bold: true }));
-  out.push(text(x0, y0 + 108, ws.trendNow != null ? ws.trendNow.toFixed(1) : '–', 80, { bold: true }));
-  out.push(text(x0 + 225, y0 + 108, 'kg  ' + arrow(ws.c30), 40));
-  out.push(text(x0, y0 + 150, `7 d ${signed(ws.c7)} · 30 d ${signed(ws.c30)} · 90 d ${signed(ws.c90)}` + (ws.daysSince >= 3 ? ` (to ${shortDate(ws.trendDate)})` : ''), 24, { fill: '#444' }));
-  if (ws.daysSince != null && ws.daysSince >= 3) out.push(text(x0, y0 + 186, `Last weigh-in ${ws.daysSince} days ago`, 24, { bold: true }));
-  const gy = y0 + 220;
-  out.push(text(x0, gy + 30, 'GYM THIS WEEK', 22, { fill: '#666', bold: true }));
+  out.push(text(x0, y0 + 30, 'GYM THIS WEEK', 22, { fill: '#666', bold: true }));
   for (let i = 0; i < Math.max(gs.target, gs.thisWeek); i++) {
     const cx = x0 + 28 + i * 66;
-    out.push(`<circle cx="${cx}" cy="${gy + 76}" r="25" fill="${i < gs.thisWeek ? '#222' : '#fff'}" stroke="#000" stroke-width="3"/>`);
+    out.push(`<circle cx="${cx}" cy="${y0 + 76}" r="25" fill="${i < gs.thisWeek ? '#222' : '#fff'}" stroke="#000" stroke-width="3"/>`);
   }
   const tx = x0 + 28 + Math.max(gs.target, gs.thisWeek) * 66;
-  out.push(text(tx, gy + 70, `${gs.thisWeek}/${gs.target}`, 34, { bold: true }));
-  out.push(text(tx, gy + 102, `year avg ${gs.avgYear ?? '–'}/wk`, 24, { fill: '#444' }));
+  out.push(text(tx, y0 + 70, `${gs.thisWeek}/${gs.target}`, 34, { bold: true }));
+  out.push(text(tx, y0 + 102, `year avg ${gs.avgYear ?? '–'}/wk`, 24, { fill: '#444' }));
+  // last sessions as P / Pl / L letters, newest on the right, plus the suggested next one
+  const short = { push: 'Push', pull: 'Pull', legs: 'Legs', mixed: 'Mix', other: '–' };
+  const last = gs.recent.slice(0, 5).reverse().map(r => short[r.kind] || '–').join('  ›  ');
+  out.push(text(x0, y0 + 152, 'Last: ' + (last || '–'), 24, { fill: '#444' }));
+  out.push(text(x0, y0 + 190, 'Next up: ' + KIND[gs.next], 28, { bold: true }));
   return out.join('\n');
 }
 
@@ -290,10 +314,10 @@ export function overviewPage(d) {
   const habitsTop = fy + 680;
   const body = [
     bubbleField(tasks, fx, fy, fw, fh, now.today, 1.3),
-    gymTile(ws, gs, rx, fy, rw),
-    sep(fy + 350),
-    text(rx, fy + 392, 'TODAY', 22, { fill: '#666', bold: true }),
-    calendarBox(events, now.today, rx, fy + 402, rw, habitsTop - fy - 460),
+    gymTile(gs, rx, fy, rw),
+    sep(fy + 230),
+    text(rx, fy + 272, 'TODAY', 22, { fill: '#666', bold: true }),
+    calendarBox(events, now.today, rx, fy + 282, rw, habitsTop - fy - 340),
     sep(habitsTop - 30),
     text(rx, habitsTop + 12, `HABITS · ${habits.filter(h => h.done).length} of ${habits.length} done`, 22, { fill: '#666', bold: true }),
     habitsBox(habits, rx, habitsTop + 26, rw, fy + fh - habitsTop - 26, 2),
@@ -331,7 +355,11 @@ export function gymPage(d) {
   out.push(text(40, y1 + 266, `average in ${now.today.slice(0, 4)}`, 26, { fill: '#444' }));
   out.push(text(40, y1 + 320, `last 4 weeks ${gs.avg4} / week`, 26, { fill: '#444' }));
   out.push(text(40, y1 + 360, `${gs.sessionsYear} sessions this year`, 26, { fill: '#444' }));
-  out.push(sessionsChart(gs, 520, y1, W - 560, H - y1 - 30));
+  out.push(sessionsChart(gs, 520, y1, W - 560 - 420, H - y1 - 30));
+  const px = W - 40 - 390;
+  out.push(text(px, y1 + 34, 'LAST 6 SESSIONS', 24, { fill: '#666', bold: true }));
+  out.push(pplList(gs, px, y1 + 50, 390, 58, 28));
+  out.push(text(px, H - 50, 'Next up: ' + KIND[gs.next], 30, { bold: true }));
   return frame(now, 'Weight and gym', 3, PAGES, out.join('\n'));
 }
 

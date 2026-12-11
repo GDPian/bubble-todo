@@ -291,7 +291,7 @@ ${text(W - 32, 62, `updated ${now.hm} · ` + (page === '–' ? '' : `${page}/${p
 ${body}
 </svg>`;
 }
-const PAGES = 3;
+const PAGES = 5;
 
 function gymTile(gs, x0, y0, w) {
   const out = [];
@@ -370,7 +370,177 @@ export function gymPage(d) {
 
 export const pageCount = PAGES;
 export function renderPage(n, d) {
-  return n === 2 ? bubblesPage(d) : n === 3 ? gymPage(d) : overviewPage(d);
+  return n === 2 ? bubblesPage(d) : n === 3 ? gymPage(d) : n === 4 ? weatherPage(d) : n === 5 ? clockPage(d) : overviewPage(d);
+}
+
+// ---------- weather (Open-Meteo answers) ----------
+// WMO weather code → [words, icon kind]
+function wmo(c) {
+  if (c === 0) return ['Clear', 'sun'];
+  if (c === 1) return ['Mostly clear', 'sun'];
+  if (c === 2) return ['Partly cloudy', 'part'];
+  if (c === 3) return ['Cloudy', 'cloud'];
+  if (c === 45 || c === 48) return ['Fog', 'fog'];
+  if (c >= 51 && c <= 57) return ['Drizzle', 'rain'];
+  if (c >= 61 && c <= 67) return [c >= 65 ? 'Heavy rain' : 'Rain', 'rain'];
+  if (c >= 71 && c <= 77) return ['Snow', 'snow'];
+  if (c >= 80 && c <= 82) return ['Showers', 'rain'];
+  if (c === 85 || c === 86) return ['Snow showers', 'snow'];
+  if (c >= 95) return ['Thunderstorm', 'storm'];
+  return ['–', 'cloud'];
+}
+// A simple line-drawn weather icon, size s, centred at (x, y)
+function wIcon(kind, x, y, s) {
+  const k = s / 100, out = [];
+  const sun = (cx, cy, r) => {
+    out.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" stroke="#000" stroke-width="${6 * k}"/>`);
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, r1 = r * 1.35, r2 = r * 1.75;
+      out.push(`<line x1="${cx + r1 * Math.cos(a)}" y1="${cy + r1 * Math.sin(a)}" x2="${cx + r2 * Math.cos(a)}" y2="${cy + r2 * Math.sin(a)}" stroke="#000" stroke-width="${6 * k}" stroke-linecap="round"/>`); }
+  };
+  const cloud = (cx, cy, fill = '#fff') => out.push(`<path d="M ${cx - 38 * k} ${cy + 20 * k} a ${18 * k} ${18 * k} 0 0 1 ${4 * k} ${-35 * k} a ${24 * k} ${24 * k} 0 0 1 ${44 * k} ${-12 * k} a ${20 * k} ${20 * k} 0 0 1 ${30 * k} ${22 * k} a ${13 * k} ${13 * k} 0 0 1 ${-2 * k} ${25 * k} z" fill="${fill}" stroke="#000" stroke-width="${6 * k}" stroke-linejoin="round"/>`);
+  if (kind === 'sun') sun(x, y, 26 * k);
+  else if (kind === 'part') { sun(x + 14 * k, y - 16 * k, 18 * k); cloud(x - 4 * k, y + 10 * k); }
+  else if (kind === 'fog') for (let i = 0; i < 4; i++) out.push(`<line x1="${x - 40 * k}" y1="${y - 24 * k + i * 16 * k}" x2="${x + 40 * k}" y2="${y - 24 * k + i * 16 * k}" stroke="#000" stroke-width="${6 * k}" stroke-linecap="round"/>`);
+  else {
+    cloud(x, y - 8 * k, kind === 'storm' ? '#ccc' : '#fff');
+    if (kind === 'rain') for (let i = -1; i <= 1; i++) out.push(`<line x1="${x + i * 20 * k}" y1="${y + 22 * k}" x2="${x + i * 20 * k - 8 * k}" y2="${y + 42 * k}" stroke="#000" stroke-width="${6 * k}" stroke-linecap="round"/>`);
+    if (kind === 'snow') for (let i = -1; i <= 1; i++) out.push(`<circle cx="${x + i * 20 * k}" cy="${y + 32 * k}" r="${5 * k}" fill="#000"/>`);
+    if (kind === 'storm') out.push(`<polyline points="${x} ${y + 14 * k} ${x - 10 * k} ${y + 32 * k} ${x + 6 * k} ${y + 32 * k} ${x - 4 * k} ${y + 50 * k}" fill="none" stroke="#000" stroke-width="${6 * k}" stroke-linejoin="round"/>`);
+  }
+  return out.join('\n');
+}
+const hhmm = iso => iso ? iso.slice(11, 16) : '–';
+
+// One place's weather, drawn in a column at x0 of width w
+function weatherColumn(place, x0, y0, w, now) {
+  const out = [], f = place.data;
+  out.push(text(x0, y0 + 40, place.name, 44, { bold: true }));
+  out.push(text(x0, y0 + 76, place.area, 26, { fill: '#666' }));
+  if (!f || !f.current) { out.push(text(x0, y0 + 200, 'Weather not available right now', 30, { fill: '#666' })); return out.join('\n'); }
+  const [words, icon] = wmo(f.current.weather_code);
+  out.push(wIcon(icon, x0 + 90, y0 + 190, 150));
+  out.push(text(x0 + 200, y0 + 220, Math.round(f.current.temperature_2m) + '°', 120, { bold: true }));
+  out.push(text(x0 + 200, y0 + 268, `${words} · feels ${Math.round(f.current.apparent_temperature)}° · wind ${Math.round(f.current.wind_speed_10m)} km/h`, 26, { fill: '#444' }));
+  const dly = f.daily;
+  out.push(text(x0, y0 + 320, `Today ${Math.round(dly.temperature_2m_max[0])}° / ${Math.round(dly.temperature_2m_min[0])}°  ·  rain ${dly.precipitation_probability_max[0] ?? 0}%  ·  sun ${hhmm(dly.sunrise[0])}–${hhmm(dly.sunset[0])}`, 28, { bold: true }));
+  // next 12 hours: temperature line + rain chance bars
+  const hrs = f.hourly.time.map((t, i) => ({ t, temp: f.hourly.temperature_2m[i], rain: f.hourly.precipitation_probability[i] ?? 0, code: f.hourly.weather_code[i] }));
+  const nowKey = now.today + 'T' + now.hm.slice(0, 2);
+  const start = Math.max(0, hrs.findIndex(h => h.t.slice(0, 13) >= nowKey));
+  const next = hrs.slice(start, start + 12);
+  const cy0 = y0 + 360, ch = 250, cw = w - 20;
+  out.push(`<rect x="${x0}" y="${cy0}" width="${cw}" height="${ch}" rx="12" fill="#fff" stroke="#bbb" stroke-width="2"/>`);
+  if (next.length > 1) {
+    const lo = Math.floor(Math.min(...next.map(h => h.temp)) - 1), hi = Math.ceil(Math.max(...next.map(h => h.temp)) + 1);
+    const L = x0 + 20, R = x0 + cw - 20, T = cy0 + 50, B = cy0 + ch - 40, bw = (R - L) / next.length;
+    next.forEach((h, i) => {
+      const bx = L + i * bw, bh = (B - T) * h.rain / 100;
+      if (h.rain > 0) out.push(`<rect x="${bx + 6}" y="${B - bh}" width="${bw - 12}" height="${bh}" fill="#ccc"/>`);
+      out.push(text(bx + bw / 2, B + 30, h.t.slice(11, 13), 22, { anchor: 'middle', fill: '#666' }));
+    });
+    const X = i => L + i * bw + bw / 2, Y = v => B - (v - lo) / (hi - lo) * (B - T);
+    out.push(`<polyline fill="none" stroke="#000" stroke-width="5" points="${next.map((h, i) => X(i).toFixed(1) + ',' + Y(h.temp).toFixed(1)).join(' ')}"/>`);
+    next.forEach((h, i) => { if (i % 3 === 0) out.push(text(X(i), Y(h.temp) - 14, Math.round(h.temp) + '°', 24, { anchor: 'middle', bold: true })); });
+    out.push(text(x0 + 16, cy0 + 32, 'NEXT 12 HOURS · line = temperature · bars = chance of rain', 20, { fill: '#666', bold: true }));
+  }
+  // next days
+  let dy = cy0 + ch + 30;
+  for (let i = 1; i <= 5 && i < dly.time.length; i++) {
+    const [dw, di] = wmo(dly.weather_code[i]);
+    out.push(wIcon(di, x0 + 40, dy + 40, 60));
+    out.push(text(x0 + 90, dy + 36, wdOf(dly.time[i]) + ' ' + shortDate(dly.time[i]), 28, { bold: true }));
+    out.push(text(x0 + 90, dy + 68, dw, 24, { fill: '#444' }));
+    out.push(text(x0 + cw - 10, dy + 36, `${Math.round(dly.temperature_2m_max[i])}° / ${Math.round(dly.temperature_2m_min[i])}°`, 30, { anchor: 'end', bold: true }));
+    out.push(text(x0 + cw - 10, dy + 68, `rain ${dly.precipitation_probability_max[i] ?? 0}%`, 24, { anchor: 'end', fill: '#444' }));
+    dy += 90;
+  }
+  return out.join('\n');
+}
+
+export function weatherPage(d) {
+  const { now, weather } = d;
+  const places = weather || [];
+  const w = (W - 120) / 2;
+  const body = places.map((p, i) => weatherColumn(p, 40 + i * (w + 40), HEAD + 20, w, now)).join('\n') +
+    `<line x1="${W / 2}" y1="${HEAD + 30}" x2="${W / 2}" y2="${H - 40}" stroke="#ccc" stroke-width="2"/>` +
+    text(W - 40, H - 16, 'Weather: Open-Meteo', 18, { anchor: 'end', fill: '#888' });
+  return frame(now, 'Weather', 4, PAGES, body);
+}
+
+// ---------- world clock (a 24-hour dial, after xkcd's "Now") ----------
+// Noon at the top, midnight at the bottom; each city sits at its own local time.
+export const CITIES = [
+  { name: 'New York', tz: 'America/New_York' },
+  { name: 'London', tz: 'Europe/London' },
+  { name: 'Hong Kong', tz: 'Asia/Hong_Kong' },
+  { name: 'Tokyo', tz: 'Asia/Tokyo' },
+];
+export function cityTimes(nowMs = Date.now()) {
+  return CITIES.map(c => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: c.tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short', day: 'numeric', month: 'short' })
+      .formatToParts(new Date(nowMs)).map(p => [p.type, p.value]));
+    const h = Number(parts.hour), m = Number(parts.minute);
+    // offset from UTC in hours, from the same moment
+    const local = Date.UTC(...new Intl.DateTimeFormat('en-CA', { timeZone: c.tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date(nowMs)).filter(p => p.type !== 'literal').map((p, i) => Number(p.value) - (i === 1 ? 1 : 0)));
+    return { ...c, h, m, hours: h + m / 60, hm: parts.hour + ':' + parts.minute, day: `${parts.weekday} ${parts.day} ${parts.month}`, offset: Math.round((local - nowMs) / 360000) / 10 };
+  });
+}
+
+export function clockPage(d) {
+  const { now } = d;
+  const cities = d.cities || cityTimes();
+  const out = [];
+  const cx = 560, cy = HEAD + 20 + 560, R = 520;
+  const ang = hrs => (hrs - 12) / 24 * 2 * Math.PI;          // 0 = top (noon), clockwise
+  const pt = (hrs, r) => [cx + r * Math.sin(ang(hrs)), cy - r * Math.cos(ang(hrs))];
+  // night half (6pm → 6am, the bottom half) shaded, day half white
+  const [nx1, ny1] = pt(18, R), [nx2, ny2] = pt(6, R);
+  out.push(`<circle cx="${cx}" cy="${cy}" r="${R}" fill="#fff" stroke="#000" stroke-width="5"/>`);
+  out.push(`<path d="M ${nx1} ${ny1} A ${R} ${R} 0 0 1 ${nx2} ${ny2} Z" fill="#d6d6d6"/>`);
+  out.push(`<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="#000" stroke-width="5"/>`);
+  // hour ticks and labels on the outer ring
+  for (let h = 0; h < 24; h++) {
+    const big = h % 3 === 0, [x1, y1] = pt(h, R), [x2, y2] = pt(h, R - (big ? 34 : 18));
+    out.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#000" stroke-width="${big ? 5 : 3}"/>`);
+    if (big) {
+      const [lx, ly] = pt(h, R - 66);
+      const lab = h === 0 ? 'Midnight' : h === 12 ? 'Noon' : (h % 12) + (h < 12 ? 'am' : 'pm');
+      out.push(text(lx, ly + 10, lab, h % 12 === 0 ? 30 : 28, { anchor: 'middle', bold: h % 12 === 0 }));
+    }
+  }
+  out.push(text(cx, cy - R + 130, 'day', 26, { anchor: 'middle', fill: '#666' }));
+  out.push(text(cx, cy + R - 110, 'night', 26, { anchor: 'middle', fill: '#444' }));
+  // cities: a spoke from the centre to each city's local time, label at the end
+  const radii = [380, 380, 220, 340];                        // NY, London, HK, Tokyo — staggered so close cities don't collide
+  cities.forEach((c, i) => {
+    const r = radii[i % radii.length], [x, y] = pt(c.hours, r), [x0, y0] = pt(c.hours, 40);
+    const home = c.name === 'Tokyo';
+    out.push(`<line x1="${x0}" y1="${y0}" x2="${x}" y2="${y}" stroke="#000" stroke-width="${home ? 7 : 4}"/>`);
+    out.push(`<circle cx="${x}" cy="${y}" r="${home ? 16 : 12}" fill="#000"/>`);
+    const right = Math.sin(ang(c.hours)) >= 0;
+    const bx = Math.max(10, Math.min(1110 - 230, right ? x + 20 : x - 250));   // keep the label on the dial side of the page
+    out.push(`<rect x="${bx}" y="${y - 32}" width="230" height="64" rx="10" fill="#fff" stroke="#000" stroke-width="${home ? 4 : 2}"/>`);
+    out.push(text(bx + 115, y - 4, c.name, 26, { anchor: 'middle', bold: true }));
+    out.push(text(bx + 115, y + 24, c.hm, 26, { anchor: 'middle' }));
+  });
+  out.push(`<circle cx="${cx}" cy="${cy}" r="40" fill="#000"/>`);
+  // city cards on the right
+  const tokyo = cities.find(c => c.name === 'Tokyo');
+  let y = HEAD + 40;
+  const x = 1160;
+  cities.forEach(c => {
+    const diff = tokyo ? Math.round((c.offset - tokyo.offset) * 10) / 10 : 0;
+    const rel = c.name === 'Tokyo' ? 'you are here' : diff === 0 ? 'same time as Tokyo' : `${Math.abs(diff)}h ${diff < 0 ? 'behind' : 'ahead of'} Tokyo`;
+    const night = c.hours < 6 || c.hours >= 22, work = c.hours >= 9 && c.hours < 18;
+    out.push(text(x, y + 34, c.name.toUpperCase(), 26, { bold: true, fill: '#444' }));
+    out.push(text(x, y + 118, c.hm, 86, { bold: true }));
+    out.push(text(x + 270, y + 82, c.day, 28));
+    out.push(text(x + 270, y + 118, night ? 'asleep' : work ? 'working hours' : c.hours < 12 ? 'morning' : 'evening', 26, { fill: '#444' }));
+    out.push(text(x, y + 158, rel, 24, { fill: '#666' }));
+    y += 250;
+  });
+  return frame(now, 'World clock', 5, PAGES, out.join('\n'));
 }
 
 // Tap map for a page: one line per bubble, "id x y r" in landscape pixels (what the Kindle script reads)

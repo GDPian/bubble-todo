@@ -4,16 +4,17 @@
 # DontUseFBInk
 #
 # Shows the Bubbles pages full screen. Page-turn buttons flip between them
-# (1 overview, 2 bubbles, 3 weight and gym); after a few minutes it goes back to the overview.
+# (1 overview, 2 bubbles, 3 weight and gym, 4 weather, 5 world clock); after a few minutes it goes back to the overview.
 # Hold a page button for 2 seconds to exit.
 # Tap a bubble (overview or bubbles page) to open that task: Complete, Delete, importance, due date, work/personal.
 # Tap a habit on the overview to tick it (tap again to untick). Tap the left side or press a button to go back.
-# All three pages are downloaded every 15 minutes, so flipping is instant.
+# All pages are downloaded every 15 minutes, so flipping is instant.
+# The world clock (page 5) is downloaded fresh each time it is shown, and every minute while it stays up.
 # Tap "Bubbles display – stop" in the library (or restart the Kindle) to go back to normal.
 # Log: /mnt/us/bubbles.log  (open the Kindle drive on the laptop to read it)
 
 URL="https://fcfeulmuvzkrxtkekcsx.supabase.co/functions/v1/kindle?token=PASTE_TOKEN_HERE"
-PAGES=3
+PAGES=5
 ROTATE=1        # 1 = picture turned for the Kindle's screen; set 0 if it shows sideways
 MINUTES=15      # how often to download fresh pages
 BACK_AFTER=5    # minutes on page 2, 3 or a task before going back to the overview
@@ -24,7 +25,7 @@ LOG=/mnt/us/bubbles.log
 mkdir -p "$DIR"
 # Write any error messages to the log, and note that the script was launched at all
 exec 2>>"$LOG"
-echo "$(date) launched (version 6.2)" >>"$LOG"
+echo "$(date) launched (version 6.3)" >>"$LOG"
 
 # ---- stop an earlier copy (all its background parts) ----
 if [ -f "$DIR/pids" ]; then for p in $(cat "$DIR/pids"); do kill "$p" 2>/dev/null; done; rm -f "$DIR/pids"; fi
@@ -37,6 +38,8 @@ date +%s >"$DIR/touched"
 # Draw the page in $DIR/cur from the downloaded copy ("d" = the task detail page)
 show() {
   n=$(cat "$DIR/cur" 2>/dev/null || echo 1)
+  # the clock page goes out of date quickly, so get a fresh copy first (keeps the old one if that fails)
+  if [ "$n" = 5 ]; then get "$URL&page=5&rotate=$ROTATE" "$DIR/c.png" && mv "$DIR/c.png" "$DIR/p5.png"; fi
   [ -f "$DIR/p$n.png" ] || return
   eips -f -g "$DIR/p$n.png" >/dev/null 2>&1
 }
@@ -64,6 +67,7 @@ timer() {
     if [ $((now - last)) -ge $((MINUTES * 60)) ]; then fetch; last=$now; redraw=1; fi
     t=$(cat "$DIR/touched"); cur=$(cat "$DIR/cur")
     if [ "$cur" != 1 ] && [ $((now - t)) -ge $((BACK_AFTER * 60)) ]; then echo 1 >"$DIR/cur"; redraw=1; fi
+    [ "$(cat "$DIR/cur")" = 5 ] && redraw=1                  # clock on screen: redraw it every minute
     if [ "$redraw" = 1 ]; then show; redraw=0; fi
     sleep 60
   done

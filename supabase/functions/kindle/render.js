@@ -285,8 +285,13 @@ function frame(now, title, page, pages, body) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Inter">
 <rect width="${W}" height="${H}" fill="#fff"/>
 ${text(32, 64, now.weekday + ' ' + shortDate(now.today), 48, { bold: true })}
-${text(W / 2, 62, title, 34, { anchor: 'middle', fill: '#444' })}
-${text(W - 32, 62, `updated ${now.hm} · ` + (page === '–' ? '' : `${page}/${pages} · `) + 'hold button = exit', 24, { anchor: 'end', fill: '#666' })}
+${text(page === '–' ? W / 2 : 640, 62, title, 34, { anchor: 'middle', fill: '#444' })}
+${page === '–'
+  ? text(W - 32, 62, `updated ${now.hm} · hold button = exit`, 24, { anchor: 'end', fill: '#666' })
+  : text(W - 260, 62, `updated ${now.hm} · ${page}/${pages} · hold button = exit`, 24, { anchor: 'end', fill: '#666' }) +
+    // Refresh button (the Kindle treats a tap anywhere along the top strip as Refresh)
+    `<rect x="${W - 232}" y="14" width="208" height="64" rx="14" fill="#fff" stroke="#000" stroke-width="3"/>` +
+    text(W - 128, 56, '↻ Refresh', 28, { anchor: 'middle', bold: true })}
 <line x1="24" y1="${HEAD - 8}" x2="${W - 24}" y2="${HEAD - 8}" stroke="#000" stroke-width="3"/>
 ${body}
 </svg>`;

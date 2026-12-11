@@ -7,6 +7,7 @@
 # (1 overview, 2 bubbles, 3 weight and gym, 4 weather, 5 world clock); after a few minutes it goes back to the overview.
 # Hold a page button for 2 seconds to exit.
 # Tap a bubble (overview or bubbles page) to open that task: Complete, Delete, importance, due date, work/personal.
+# Tap Refresh (or anywhere along the top strip) to download fresh pages now.
 # Tap a habit on the overview to tick it (tap again to untick). Tap the left side or press a button to go back.
 # All pages are downloaded every 15 minutes, so flipping is instant.
 # The world clock (page 5) is downloaded fresh each time it is shown, and every minute while it stays up.
@@ -25,7 +26,7 @@ LOG=/mnt/us/bubbles.log
 mkdir -p "$DIR"
 # Write any error messages to the log, and note that the script was launched at all
 exec 2>>"$LOG"
-echo "$(date) launched (version 6.3)" >>"$LOG"
+echo "$(date) launched (version 6.4)" >>"$LOG"
 
 # ---- stop an earlier copy (all its background parts) ----
 if [ -f "$DIR/pids" ]; then for p in $(cat "$DIR/pids"); do kill "$p" 2>/dev/null; done; rm -f "$DIR/pids"; fi
@@ -90,6 +91,11 @@ tap() {
   echo "$(date) tap raw $1,$2 -> picture $lx,$ly on page $cur" >>"$LOG"
   date +%s >"$DIR/touched"
   if [ "$cur" = d ]; then task_tap; return; fi
+  if [ "$ly" -le 90 ]; then                    # top strip (with the Refresh button): download everything now
+    echo "$(date) refresh tapped" >>"$LOG"
+    say "Refreshing..."
+    fetch; show; return
+  fi
   [ -f "$DIR/m$cur.txt" ] || return
   id=$(hit "$DIR/m$cur.txt")
   [ -n "$id" ] || return

@@ -46,7 +46,7 @@ const urgencyOf = (t, today) => clamp(dateUrgency(t, today) + (typeof t.urgency 
 function hash01(id) { let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return (h % 10000) / 10000; }
 
 // Due today or overdue = inside the Today box on the right (same rule as the app)
-const TODAY_SHARE = 0.42;
+const TODAY_SHARE = 0.21;
 const isForToday = (t, today) => !!t.due && daysLeft(t, today) <= 0;
 
 function layoutBubbles(tasks, fw, fh, today, scale) {

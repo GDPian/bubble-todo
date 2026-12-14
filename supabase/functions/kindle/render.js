@@ -45,15 +45,22 @@ function dateUrgency(t, today) {
 const urgencyOf = (t, today) => clamp(dateUrgency(t, today) + (typeof t.urgency === 'number' ? t.urgency : 0), 0, 1);
 function hash01(id) { let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return (h % 10000) / 10000; }
 
+// Due today or overdue = inside the Today box on the right (same rule as the app)
+const TODAY_SHARE = 0.42;
+const isForToday = (t, today) => !!t.due && daysLeft(t, today) <= 0;
+
 function layoutBubbles(tasks, fw, fh, today, scale) {
+  const edge = Math.round(fw * (1 - TODAY_SHARE));
   const items = tasks.map(t => {
     const neglect = clamp(neglectDays(t, today) / 14, 0, 1);
-    const size = clamp((70 + 30 * urgencyOf(t, today) + 110 * neglect) * scale, 60, Math.min(fw, fh) * 0.42);
+    const now = isForToday(t, today);
+    const lo = now ? edge + 6 : 0, hi = now ? fw - 6 : edge - 6;
+    const size = Math.min(clamp((70 + 30 * urgencyOf(t, today) + 110 * neglect) * scale, 60, Math.min(fw, fh) * 0.42), hi - lo);
     const r = size / 2;
     const ty = r + (1 - (t.importance - 1) / 9) * (fh - 2 * r);
-    const tx = r + urgencyOf(t, today) * (fw - 2 * r);
+    const tx = now ? (lo + hi) / 2 : lo + r + urgencyOf(t, today) * (hi - lo - 2 * r);
     const j = (hash01(t.id) - 0.5) * 6;
-    return { t, r, size, tx, ty, x: tx + j, y: ty - j };
+    return { t, r, size, lo, hi, tx, ty, x: tx + j, y: ty - j };
   });
   for (let pass = 0; pass < 200; pass++) {
     for (let i = 0; i < items.length; i++) for (let k = i + 1; k < items.length; k++) {
@@ -61,7 +68,7 @@ function layoutBubbles(tasks, fw, fh, today, scale) {
       let dx = b.x - a.x, dy = b.y - a.y; const dist = Math.hypot(dx, dy) || 0.01, min = a.r + b.r + 6;
       if (dist < min) { const g = (min - dist) / 2; dx /= dist; dy /= dist; a.x -= dx * g; b.x += dx * g; a.y -= dy * g * 0.6; b.y += dy * g * 0.6; }
     }
-    items.forEach(it => { it.y += (it.ty - it.y) * 0.08; it.x += (it.tx - it.x) * 0.04; it.x = clamp(it.x, it.r, fw - it.r); it.y = clamp(it.y, it.r, fh - it.r); });
+    items.forEach(it => { it.y += (it.ty - it.y) * 0.08; it.x += (it.tx - it.x) * 0.04; it.x = clamp(it.x, it.lo + it.r, it.hi - it.r); it.y = clamp(it.y, it.r, fh - it.r); });
   }
   return items;
 }
@@ -95,11 +102,12 @@ let HITS = null;
 export function bubbleField(tasks, x0, y0, fw, fh, today, scale = 1) {
   const out = [];
   out.push(`<rect x="${x0}" y="${y0}" width="${fw}" height="${fh}" rx="18" fill="#fff" stroke="#999" stroke-width="2"/>`);
-  // faint quadrant lines and axis labels
-  out.push(`<line x1="${x0 + fw / 2}" y1="${y0 + 12}" x2="${x0 + fw / 2}" y2="${y0 + fh - 12}" stroke="#ddd" stroke-width="2" stroke-dasharray="8 10"/>`);
-  out.push(`<line x1="${x0 + 12}" y1="${y0 + fh / 2}" x2="${x0 + fw - 12}" y2="${y0 + fh / 2}" stroke="#ddd" stroke-width="2" stroke-dasharray="8 10"/>`);
+  // the Today box, a faint middle line and axis labels
+  const edge = Math.round(fw * (1 - TODAY_SHARE));
+  out.push(`<rect x="${x0 + edge}" y="${y0 + 4}" width="${fw - edge - 4}" height="${fh - 8}" rx="16" fill="#ddd" stroke="#000" stroke-width="4"/>`);
+  out.push(text(x0 + (edge + fw) / 2, y0 + 36, 'TODAY', 28, { bold: true, anchor: 'middle' }));
+  out.push(`<line x1="${x0 + 12}" y1="${y0 + fh / 2}" x2="${x0 + edge - 12}" y2="${y0 + fh / 2}" stroke="#ddd" stroke-width="2" stroke-dasharray="8 10"/>`);
   out.push(text(x0 + 16, y0 + 34, '↑ MORE IMPORTANT', 22, { fill: '#888' }));
-  out.push(text(x0 + fw - 16, y0 + fh - 16, 'DO NOW →', 22, { fill: '#888', anchor: 'end' }));
   out.push(text(x0 + 16, y0 + fh - 16, 'SOMETIME', 22, { fill: '#888' }));
   if (!tasks.length) out.push(text(x0 + fw / 2, y0 + fh / 2, 'All clear', 48, { anchor: 'middle', fill: '#666' }));
   layoutBubbles(tasks, fw, fh, today, scale).forEach(({ t, r, x, y }) => {

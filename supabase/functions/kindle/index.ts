@@ -91,11 +91,15 @@ Deno.serve(async req => {
   const now = R.tokyoNow();
   const since = R.isoOf(R.parseIso(now.habitDay) - 8 * 86400000);
 
-  const [tasksR, habitsR, logsR] = await Promise.all([
+  const [tasksR, habitsR, logsR, eventsR] = await Promise.all([
     sb.from('tasks').select('id,title,due,importance,tag,created_at,urgency,notes').eq('owner', owner).is('done_at', null).order('created_at').order('id'),   // fixed order, so the tap map matches the picture
     sb.from('habits').select('id,name,kind,target_per_week,daily_target,source_url,sort_order').eq('owner', owner).order('sort_order'),
     sb.from('habit_log').select('habit_id,done_on,count').eq('owner', owner).gte('done_on', since),
+    // the app's own events that could fall on today (repeats are worked out in render.js)
+    sb.from('events').select('title,on_date,end_date,start_time,end_time,repeat,repeat_until,skip_dates').eq('owner', owner)
+      .lte('on_date', now.today).or(`repeat.neq.none,on_date.eq.${now.today},end_date.gte.${now.today}`),
   ]);
+  if (eventsR.error) console.error('events: ' + eventsR.error.message);
   const habitRows = habitsR.data ?? [];
 
   // ---- changes from the Kindle ----
@@ -139,7 +143,7 @@ Deno.serve(async req => {
     habits: R.habitStatus(habitRows, logsR.data ?? [], sheetData, now),
     ws: R.weightStats(weight, now.today),
     gs: R.gymStats(gym, now.today, gymHabit?.target_per_week ?? 3),
-    events: cal?.events ?? [],
+    events: [...(cal?.events ?? []), ...R.myEventsOn(eventsR.data, now.today)],   // family calendar + app events
     weather: page === 4 ? await Promise.all(PLACES.map(async p => ({ ...p, data: await forecast(p) }))) : [],
   };
   const taskId = url.searchParams.get('task'), ask = url.searchParams.get('ask');

@@ -272,19 +272,53 @@ function habitsBox(hs, x0, y0, w, h, cols = 2) {
 }
 
 // ---------- calendar ----------
+// ---------- the app's own events (table events), for one day ----------
+// Same rules as evOccursOn() and calDayItems() in index.html: keep the two in step.
+function occursOn(x, iso) {
+  if (iso < x.on_date) return false;
+  if (!x.repeat || x.repeat === 'none') return x.end_date ? iso <= x.end_date : iso === x.on_date;   // a trip covers every day up to its last day
+  if ((x.skip_dates || []).includes(iso)) return false;
+  if (x.repeat_until && iso > x.repeat_until) return false;
+  const diff = Math.round((parseIso(iso) - parseIso(x.on_date)) / DAY);
+  const dow = new Date(parseIso(iso)).getUTCDay();
+  switch (x.repeat) {
+    case 'daily':    return true;
+    case 'weekdays': return dow >= 1 && dow <= 5;
+    case 'weekly':   return diff % 7 === 0;
+    case 'biweekly': return diff % 14 === 0;
+    case 'monthly':  return iso.slice(8) === x.on_date.slice(8);
+  }
+  return false;
+}
+
+// Rows from the events table -> the same shape as the family-calendar events
+export function myEventsOn(rows, iso) {
+  return (rows || []).filter(x => occursOn(x, iso)).map(x => {
+    const span = !!x.end_date && x.end_date > x.on_date;
+    return {
+      title: x.title, start: span ? x.on_date : iso, end: span ? x.end_date : iso,
+      all_day: span || !x.start_time,
+      time: x.start_time ? x.start_time.slice(0, 5) : null,
+      end_time: x.end_time ? x.end_time.slice(0, 5) : null,
+    };
+  });
+}
+
 function calendarBox(events, today, x0, y0, w, h) {
   const out = [];
   const todays = (events || []).filter(e => e.start <= today && (e.end || e.start) >= today)
     .sort((a, b) => (a.all_day ? '' : a.time || '') < (b.all_day ? '' : b.time || '') ? -1 : 1);
   if (!todays.length) { out.push(text(x0, y0 + 32, 'Nothing in the calendar today', 26, { fill: '#666' })); return out.join('\n'); }
   let y = y0 + 32;
-  for (const e of todays) {
-    if (y > y0 + h) { out.push(text(x0, y, '…', 26)); break; }
+  const rows = Math.floor(h / 42);                              // lines that fit above the Habits box
+  const shown = todays.length > rows ? todays.slice(0, rows - 1) : todays;
+  for (const e of shown) {
     const when = e.all_day ? 'All day' : e.time + (e.end_time ? '–' + e.end_time : '');
     out.push(text(x0, y, when, 24, { fill: '#444' }));
     out.push(text(x0 + 170, y, fit(e.title, w - 170, 26), 26, { bold: true }));
     y += 42;
   }
+  if (shown.length < todays.length) out.push(text(x0, y, `+ ${todays.length - shown.length} more`, 24, { fill: '#666' }));
   return out.join('\n');
 }
 
